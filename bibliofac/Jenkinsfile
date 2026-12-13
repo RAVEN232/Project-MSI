@@ -1,0 +1,61 @@
+pipeline {
+    agent any
+ 
+    options {
+        timeout(time: 15, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+    }
+ 
+    environment {
+        IMAGE = 'bibliofac'
+    }
+ 
+    stages {
+        stage('Installation') {
+            steps {
+                bat 'node --version && npm --version'
+                bat 'npm ci'
+            }
+        }
+ 
+        stage('Contrôles') {
+            parallel {
+                stage('Lint') {
+                    steps { bat 'npm run lint' }
+                }
+                stage('Tests') {
+                    steps { bat 'npm test' }
+                    post {
+                        always {
+                            junit 'reports/junit.xml'
+                            archiveArtifacts artifacts: 'coverage/lcov-report/**', allowEmptyArchive: true
+                        }
+                    }
+                }
+            }
+        }
+ 
+        stage('Image Docker') {
+            when { branch 'main' }
+            steps { bat 'docker build -t %IMAGE%:%BUILD_NUMBER% .' }
+        }
+ 
+        stage('Vérification image') {
+            when { branch 'main' }
+            steps {
+                powershell 'docker rm -f bibliofac-test 2>$null; exit 0'
+                bat 'docker run -d --name bibliofac-test -p 3000:3000 %IMAGE%:%BUILD_NUMBER%'
+                powershell 'Start-Sleep -Seconds 3'
+                bat 'curl.exe -fsS http://localhost:3000/health'
+            }
+            post {
+                always { powershell 'docker rm -f bibliofac-test 2>$null; exit 0' }
+            }
+        }
+    }
+ 
+    post {
+        success { echo "Build #${env.BUILD_NUMBER} de la branche ${env.BRANCH_NAME} : succès" }
+        failure { echo "Build #${env.BUILD_NUMBER} de la branche ${env.BRANCH_NAME} : échec" }
+    }
+}
